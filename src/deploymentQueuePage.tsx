@@ -106,6 +106,16 @@ function DeploymentPhaseLog({ item, phase }: { item: DeploymentQueueItem; phase:
   );
 }
 
+function QueueCommandPanel({ title, commands, pendingText, tone }: { title: string; commands?: string[]; pendingText: string; tone: "rollback" | "implementation" }) {
+  const values = (commands ?? []).filter((command) => command.trim());
+  return (
+    <section className={`queue-command-panel ${tone}`}>
+      <header><strong>{title}</strong><span>{values.length > 0 ? `${values.length} command${values.length === 1 ? "" : "s"}` : "Pending"}</span></header>
+      {values.length > 0 ? <div className="queue-command-lines">{values.map((command, index) => <div key={`${command}-${index}`}><span>{index + 1}</span><code>{command}</code></div>)}</div> : <p>{pendingText}</p>}
+    </section>
+  );
+}
+
 function heartbeatAgeLabel(value?: string) {
   if (!value) return "No heartbeat";
   const date = new Date(value);
@@ -226,12 +236,18 @@ export function DeploymentQueuePage({ queue, workerHealth = [], onAbort, onViewT
                           <div className="queue-policy-list">
                             {device.findings.map((finding) => (
                               <div key={`${finding.policyId}-${finding.title}`} className="queue-policy-row">
-                                <Tag className="policy-id-tag" value={finding.policyId} severity={finding.status === "Skipped" ? "secondary" : "info"} rounded />
-                                <div>
-                                  <strong>{finding.title || finding.policyId}</strong>
-                                  <span>{finding.reason || "Ready for executor."}</span>
+                                <div className="queue-policy-summary">
+                                  <Tag className="policy-id-tag" value={finding.policyId} severity={finding.status === "Skipped" ? "secondary" : "info"} rounded />
+                                  <div>
+                                    <strong>{finding.title || finding.policyId}</strong>
+                                    <span>{finding.reason || "Ready for executor."}</span>
+                                  </div>
+                                  <Tag value={finding.status} severity={finding.status === "Reversion Required" ? "danger" : finding.status === "Skipped" ? "secondary" : finding.status === "Pending Execution" ? "info" : "success"} rounded />
                                 </div>
-                                <Tag value={finding.status} severity={finding.status === "Reversion Required" ? "danger" : finding.status === "Skipped" ? "secondary" : finding.status === "Pending Execution" ? "info" : "success"} rounded />
+                                <div className="queue-command-comparison">
+                                  <QueueCommandPanel title="Live rollback commands" commands={finding.runtimeRollbackPlan?.commands} pendingText={finding.status === "Skipped" ? "No rollback is needed because this policy was skipped." : "Calculated from the live device configuration immediately before implementation."} tone="rollback" />
+                                  <QueueCommandPanel title="Implementation commands" commands={finding.implementationCommands} pendingText="No implementation commands are configured." tone="implementation" />
+                                </div>
                               </div>
                             ))}
                           </div>

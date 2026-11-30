@@ -243,6 +243,16 @@ export type DeploymentExecutionPlan = {
       status: "Pending Execution" | "Skipped" | string;
       reason?: string;
       implementationCommands?: string[];
+      implementationAttempted?: boolean;
+      rollbackCapturedAt?: string;
+      runtimeRollbackPlan?: {
+        available: boolean;
+        policyId: string;
+        title: string;
+        summary: string;
+        commands: string[];
+        sourceConfig: string;
+      } | null;
     }>;
   }>;
 };

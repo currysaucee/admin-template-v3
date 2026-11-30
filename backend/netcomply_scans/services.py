@@ -38,7 +38,7 @@ from .models import (
     TemplateRequestRecord,
 )
 from .arista_reversion import build_arista_reversion_plan
-from .arista_config import arista_policy_state_match, arista_scan_state_equal, is_arista_context
+from .arista_config import is_arista_context
 
 
 EXECUTOR_PAYLOAD_SCHEMA = "hcc-parent-request-id-v2"
@@ -1570,6 +1570,20 @@ def list_deployment_worker_heartbeats() -> list[dict[str, Any]]:
     return sorted(workers_by_id.values(), key=lambda worker: worker.get("workerId", ""))
 
 
+def _runtime_rollback_findings(queue_item: DeploymentQueueItem | None) -> list[tuple[dict[str, Any], dict[str, Any], list[str]]]:
+    if queue_item is None:
+        return []
+    rows: list[tuple[dict[str, Any], dict[str, Any], list[str]]] = []
+    for device in (queue_item.execution_plan or {}).get("devices") or []:
+        for finding in device.get("findings") or []:
+            rollback_plan = finding.get("runtimeRollbackPlan") if isinstance(finding, dict) else None
+            commands = rollback_plan.get("commands") if isinstance(rollback_plan, dict) else []
+            clean_commands = [str(command).strip() for command in (commands or []) if str(command).strip()]
+            if finding.get("implementationAttempted") and clean_commands:
+                rows.append((device, finding, clean_commands))
+    return rows
+
+
 def ticket_rollback_metadata(ticket_id: str, devices: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     queue_items = list(
         DeploymentQueueItem.objects.using(scan_db_alias())
@@ -1598,19 +1612,11 @@ def ticket_rollback_metadata(ticket_id: str, devices: list[dict[str, Any]] | Non
             item for item in queue_items
             if (item.execution_plan or {}).get("executionMode") != "manual-rollback"
             and item.completed_at is not None
-            and any((step or {}).get("result") for step in ((item.result_payload or {}).get("steps") or []))
+            and bool(_runtime_rollback_findings(item))
         ),
         None,
     )
-    rollback_commands = [
-        command
-        for device in (devices or [])
-        if isinstance(device, dict)
-        for finding in (device.get("findings") or [])
-        if isinstance(finding, dict)
-        for command in (((finding.get("rollbackPlan") or {}).get("commands")) or [])
-        if str(command).strip()
-    ]
+    rollback_commands = [command for _device, _finding, commands in _runtime_rollback_findings(normal_run) for command in commands]
     if normal_run is None:
         return {"available": False, "reason": "Rollback becomes available after implementation has executed.", "commandCount": len(rollback_commands)}
     expires_at = normal_run.completed_at + timedelta(hours=24)
@@ -1656,30 +1662,29 @@ def enqueue_ticket_rollback(ticket_id: str, cr_ticket: str, actor: str = "Curren
         if not eligibility.get("available"):
             raise ValueError(str(eligibility.get("reason") or "Rollback is not available."))
 
-        rollback_devices: list[dict[str, Any]] = []
-        for device in grouped.get("devices") or []:
-            rollback_findings = []
-            for finding in device.get("findings") or []:
-                rollback_plan = finding.get("rollbackPlan") if isinstance(finding, dict) else None
-                commands = rollback_plan.get("commands") if isinstance(rollback_plan, dict) else []
-                commands = [str(command).strip() for command in (commands or []) if str(command).strip()]
-                if commands:
-                    rollback_findings.append({
-                        "policyId": normalize_policy_id(finding.get("id") or finding.get("templateKey")),
-                        "title": f"Rollback {finding.get('title') or finding.get('id') or 'policy'}",
-                        "status": "Pending Execution",
-                        "reason": "Manual rollback requested within the 24-hour window.",
-                        "implementationCommands": commands,
-                        "prePostCheckCommands": [],
-                    })
-            if rollback_findings:
-                rollback_devices.append({
-                    "id": device.get("parentRequestId"),
-                    "hostname": device.get("hostname"),
-                    "managementIp": device.get("managementIp"),
-                    "hardwareType": device.get("hardwareType"),
-                    "findings": rollback_findings,
-                })
+        normal_run = next(
+            item for item in DeploymentQueueItem.objects.using(db_alias).filter(ticket_id=ticket_id).order_by("-completed_at", "-id")
+            if (item.execution_plan or {}).get("executionMode") != "manual-rollback" and _runtime_rollback_findings(item)
+        )
+        rollback_by_device: dict[str, dict[str, Any]] = {}
+        for device, finding, commands in _runtime_rollback_findings(normal_run):
+            device_key = str(device.get("hostname") or device.get("managementIp") or device.get("id"))
+            rollback_device = rollback_by_device.setdefault(device_key, {
+                "id": device.get("id"),
+                "hostname": device.get("hostname"),
+                "managementIp": device.get("managementIp"),
+                "hardwareType": device.get("hardwareType"),
+                "findings": [],
+            })
+            rollback_device["findings"].append({
+                "policyId": normalize_policy_id(finding.get("policyId") or finding.get("policyUuid")),
+                "title": f"Rollback {finding.get('title') or finding.get('policyId') or 'policy'}",
+                "status": "Pending Execution",
+                "reason": "Manual rollback requested within the 24-hour window using the live pre-change state.",
+                "implementationCommands": commands,
+                "prePostCheckCommands": [],
+            })
+        rollback_devices = list(rollback_by_device.values())
         if not rollback_devices:
             raise ValueError("No saved rollback commands are available for this request.")
 
@@ -1864,9 +1869,6 @@ def build_deployment_execution_plan(ticket_payload: dict[str, Any]) -> dict[str,
             elif finding_ref not in latest_finding_refs:
                 status = "Skipped"
                 reason = "Policy is no longer detected as non-compliant in the latest scan."
-            elif is_arista_context(ticket_device.get("hardwareType"), finding_ref) and not arista_scan_state_equal(finding_ref, ticket_scan_config, latest_scan_config):
-                status = "Skipped"
-                reason = "Latest scan configuration differs from the configuration captured when this request was created."
             elif not commands:
                 status = "Skipped"
                 reason = "No approved executable template is available for this policy and hardware type."
@@ -2641,7 +2643,6 @@ def process_next_deployment_queue_item(worker_id: str = "netcomply-worker") -> d
         post_check: dict[str, Any] | None = None
         step_result: dict[str, Any] | None = None
         reversion_required = False
-        pre_config_matches_ticket = True
         check_payload = None
         if plan.get("executionMode") not in {"developer-ad-hoc", "manual-rollback"}:
             check_payload = build_executor_check_payload(
@@ -2657,15 +2658,18 @@ def process_next_deployment_queue_item(worker_id: str = "netcomply-worker") -> d
             validate_executor_result(pre_executor_result)
             executor_results.append(pre_executor_result)
             pre_config = executor_captured_config(pre_executor_result)
-            configuration_match = None
             policy_id = normalize_policy_id(finding.get("policyId") or finding.get("policyUuid"))
+            runtime_rollback_plan = None
             if is_arista_context(device.get("hardwareType"), policy_id):
-                configuration_match = arista_policy_state_match(policy_id, finding.get("ticketScanConfig"), pre_config)
-                pre_config_matches_ticket = bool(configuration_match.get("matches"))
+                runtime_rollback_plan = build_arista_reversion_plan(policy_id, pre_config)
+            finding["runtimeRollbackPlan"] = runtime_rollback_plan
+            finding["rollbackCapturedAt"] = api_datetime(timezone.now())
+            item.execution_plan = plan
+            item.save(using=db_alias, update_fields=["execution_plan", "updated_at"])
             pre_check = {
                 "executor": pre_executor_result,
-                "configurationMatch": configuration_match,
-                "assessment": None if not pre_config_matches_ticket else call_policy_compliance_check(
+                "runtimeRollbackPlan": runtime_rollback_plan,
+                "assessment": call_policy_compliance_check(
                     policy_uuid=str(finding.get("policyUuid") or finding.get("policyId") or ""),
                     hostname=str(device.get("hostname") or device.get("managementIp") or ""),
                     config=pre_config,
@@ -2673,13 +2677,13 @@ def process_next_deployment_queue_item(worker_id: str = "netcomply-worker") -> d
                 ),
             }
 
-        if pre_check is not None and not pre_config_matches_ticket:
-            finding["status"] = "Skipped"
-            finding["reason"] = pre_check["configurationMatch"].get("reason") or "Live configuration differs from the ticket-time scan."
-        elif pre_check is not None and (pre_check.get("assessment") or {}).get("comply") is True:
+        if pre_check is not None and (pre_check.get("assessment") or {}).get("comply") is True:
             finding["status"] = "Skipped"
             finding["reason"] = (pre_check.get("assessment") or {}).get("reason") or "Pre-check confirmed the policy is already compliant."
         else:
+            finding["implementationAttempted"] = True
+            item.execution_plan = plan
+            item.save(using=db_alias, update_fields=["execution_plan", "updated_at"])
             step_result = call_deployment_executor(step_plan)
             validate_executor_result(step_result)
             executor_results.extend(step_result.get("device_results") or [step_result])
@@ -2792,6 +2796,8 @@ def process_next_deployment_queue_item(worker_id: str = "netcomply-worker") -> d
         item.status = "Failed"
         item.last_error = str(exc)
         item.result_payload = failure_result
+        if "plan" in locals():
+            item.execution_plan = plan
         item.completed_at = timezone.now()
         item.save(using=db_alias)
         cache_executor_response(item.ticket_id, failure_result)

@@ -241,13 +241,7 @@ export function getTemplateAvailability(device: { hardwareType: string }, findin
 }
 
 export function getFixAvailability(device: { hardwareType: string; configSnapshotPath?: string; configSnapshotFilename?: string; findings?: Array<{ currentValue?: string }> }, finding: Finding, templates: RemediationTemplate[], policySettings: PolicySetting[] = []) {
-  const availability = getTemplateAvailability(device, finding, templates, policySettings);
-
-  if (availability.executable && !hasConfigSnapshot(device)) {
-    return { ...availability, executable: false, severity: "warning" as const, note: "Fix template is available, but device config snapshot is required before a remediation request can be created." };
-  }
-
-  return availability;
+  return getTemplateAvailability(device, finding, templates, policySettings);
 }
 
 export function hasExecutableFix(device: { hardwareType: string; configSnapshotPath?: string; configSnapshotFilename?: string; findings?: Array<{ currentValue?: string }> }, finding: Finding, templates: RemediationTemplate[], policySettings: PolicySetting[] = []) {

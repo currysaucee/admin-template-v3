@@ -2,7 +2,6 @@ import React from "react";
 
 import DefaultLayout from "../../layout/DefaultLayout";
 import { CreateTicketPage } from "./ticketWorkflow";
-import { hasConfigSnapshot } from "./helpers";
 import { addRuntimeTicket, createInitialTicketState, createPendingTicket, getRouteValue, getSelectedCommandCount, getSelectedTicketDevices, navigateToPortalPath, portalRoutePaths, setRouteValue, usePortalDevices, usePortalPolicySettings, usePortalTemplates, usePortalTickets } from "./portalRouteState";
 import { styles } from "./styles";
 import type { Ticket } from "./types";
@@ -11,7 +10,7 @@ type CreateTicketPageProps = Partial<React.ComponentProps<typeof CreateTicketPag
 
 export default function CreateTicketPageWrapper(props: CreateTicketPageProps = {}) {
   const { devices: sourceDevices } = usePortalDevices(props.devices);
-  const devices = sourceDevices.filter((device) => device.complianceStatus === "Non-Compliant" && hasConfigSnapshot(device) && device.findings.length > 0);
+  const devices = sourceDevices.filter((device) => device.complianceStatus === "Non-Compliant" && device.findings.length > 0);
   const { items: templates } = usePortalTemplates(props.templates);
   const { items: policySettings } = usePortalPolicySettings(props.policySettings);
   const { items: runtimeTickets } = usePortalTickets();
@@ -20,7 +19,7 @@ export default function CreateTicketPageWrapper(props: CreateTicketPageProps = {
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [submitError, setSubmitError] = React.useState("");
   React.useEffect(() => setTickets(runtimeTickets), [runtimeTickets]);
-  const [state, setState] = React.useState(() => {
+  const [state, setState] = React.useState<ReturnType<typeof createInitialTicketState>>(() => {
     const initial = createInitialTicketState();
     const routeDeviceIds = getRouteValue("deviceIds", "netcomply:selectedDeviceIds");
     const routeDeviceId = getRouteValue("deviceId", "netcomply:selectedDeviceId");

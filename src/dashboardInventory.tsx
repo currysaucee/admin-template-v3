@@ -10,7 +10,7 @@ import { Card } from "primereact/card";
 
 import type { Device, ComplianceStatus, PolicySetting, ReachabilityFilter, RemediationTemplate, Ticket, TicketStatus } from "./types";
 import { ticketStatusOptions } from "./types";
-import { findPolicySettingForFinding, formatDateTime, getAvailableFixCount, getFixAvailability, getStatusSeverity, hasConfigSnapshot, normalizePolicyReference, resolveTemplateForDevice } from "./helpers";
+import { findPolicySettingForFinding, formatDateTime, getAvailableFixCount, getFixAvailability, getStatusSeverity, normalizePolicyReference, resolveTemplateForDevice } from "./helpers";
 import { DeviceCell, ImplementationDateCell, PageHeader, StatusPill, TicketActions, TicketDeviceCell, UserCell, MetaTile } from "./sharedUi";
 import { FindingDetailCard as RemediationFindingDetailCard } from "./remediationViews";
 
@@ -80,7 +80,7 @@ export function InventoryPage({ devices, templates, policySettings, reachability
     });
     return reachabilityMatch && deviceMatch && findingMatch;
   });
-  const canBulkSelectDevice = (device: Device) => device.complianceStatus === "Non-Compliant" && hasConfigSnapshot(device) && getAvailableFixCount(device, templates, policySettings) > 0;
+  const canBulkSelectDevice = (device: Device) => device.complianceStatus === "Non-Compliant" && getAvailableFixCount(device, templates, policySettings) > 0;
   const filteredReadyDevices = filteredDevices.filter(canBulkSelectDevice);
 
   return (
@@ -146,7 +146,7 @@ export function DeviceDetailPage({ device, templates, policySettings, onCreateTi
     <section className="page-content">
       <div className="detail-header-row device-detail-action-row">
         <div className="detail-actions">
-          <Button label="Create Request" icon="pi pi-plus-circle" disabled={!hasConfigSnapshot(device) || getAvailableFixCount(device, templates, policySettings) === 0} onClick={() => onCreateTicket(device)} />
+          <Button label="Create Request" icon="pi pi-plus-circle" disabled={getAvailableFixCount(device, templates, policySettings) === 0} onClick={() => onCreateTicket(device)} />
         </div>
       </div>
       <Card className="device-detail-card">

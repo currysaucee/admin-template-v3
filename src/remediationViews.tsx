@@ -26,27 +26,11 @@ function ActiveTicketWarning({ finding }: { finding: Finding }) {
   );
 }
 
-function RollbackPlanBlock({ finding }: { finding: Finding }) {
-  const plan = finding.rollbackPlan;
-  if (!plan) return <div className="finding-rollback-plan unavailable"><div className="finding-rollback-heading"><i className="pi pi-history" /><div><strong>Rollback Commands</strong><span>No policy-specific rollback is available.</span></div></div></div>;
-  return (
-    <div className={`finding-rollback-plan ${plan.available ? "" : "unavailable"}`}>
-      <div className="finding-rollback-heading"><i className="pi pi-history" /><div><strong>Rollback Commands</strong><span>{plan.summary}</span></div></div>
-      {plan.commands.length > 0 ? (
-        <div className="command-list compact-command-list">
-          {plan.commands.map((command, index) => <div className="command-line" key={`${command}-${index}`}><span>{index + 1}</span><code>{formatConfigText(command)}</code></div>)}
-        </div>
-      ) : <p>No safe rollback command could be derived from the current scan evidence.</p>}
-    </div>
-  );
-}
-
 function RemediationJourney({ finding, agreedSetting, template, run, implementationOnly, policySetting, showPolicyModel, showFailureBehaviour }: { finding: Finding; agreedSetting: string; template?: RemediationTemplate; run?: DeploymentRunResult; implementationOnly: boolean; policySetting?: PolicySetting; showPolicyModel?: boolean; showFailureBehaviour?: boolean }) {
   return (
     <div className="remediation-journey">
       <section className="remediation-lane current-state-lane">
         <div className="setting-evidence current"><strong>Current Setting</strong><pre>{formatConfigText(finding.currentValue || finding.reason) || "Current setting was not included in the scan payload."}</pre></div>
-        <RollbackPlanBlock finding={finding} />
       </section>
       <section className="remediation-lane target-state-lane">
         <div className="setting-evidence agreed"><strong>Agreed Setting</strong><pre>{formatConfigText(agreedSetting) || "No agreed setting is configured."}</pre></div>

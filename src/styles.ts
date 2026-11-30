@@ -524,8 +524,22 @@ html, body, #root { max-width: 100%; overflow-x: hidden; }
 .queue-device-row { display: grid; grid-template-columns: minmax(180px, 0.34fr) minmax(0, 1fr); gap: 18px; padding: 14px 0; border-top: 1px solid #e5e7eb; }
 .queue-device-identity { display: grid; gap: 4px; align-content: start; }
 .queue-policy-list { display: grid; gap: 8px; }
-.queue-policy-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fff; }
-.queue-policy-row div { display: grid; gap: 3px; min-width: 0; }
+.queue-policy-row { display: grid; gap: 12px; padding: 12px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fff; }
+.queue-policy-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.queue-policy-summary > div { display: grid; gap: 3px; min-width: 0; }
+.queue-command-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.queue-command-panel { min-width: 0; overflow: hidden; border: 1px solid #dbe3ee; border-radius: 9px; background: #f8fafc; }
+.queue-command-panel.rollback { border-left: 4px solid #64748b; }
+.queue-command-panel.implementation { border-left: 4px solid #d97706; }
+.queue-command-panel > header { display: flex; justify-content: space-between; gap: 10px; padding: 9px 11px; border-bottom: 1px solid #e5e7eb; }
+.queue-command-panel > header strong { color: #0f172a; font-size: 12px; }
+.queue-command-panel > header span, .queue-command-panel > p { color: #64748b; font-size: 11px; font-weight: 700; }
+.queue-command-panel > p { margin: 0; padding: 11px; line-height: 1.45; }
+.queue-command-lines { display: grid; }
+.queue-command-lines > div { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; padding: 8px 10px; border-top: 1px solid #eef2f7; }
+.queue-command-lines > div:first-child { border-top: 0; }
+.queue-command-lines span { color: #64748b; font-size: 11px; font-weight: 800; }
+.queue-command-lines code { color: #0f172a; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .queue-phase-logs { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid #e5e7eb; }
 .queue-phase-log { display: grid; gap: 10px; padding: 14px; border: 1px solid #dbe3ee; border-radius: 10px; background: #fff; }
 .queue-phase-log > header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; }
@@ -633,6 +647,7 @@ html, body, #root { max-width: 100%; overflow-x: hidden; }
   .command-edit-row { grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; }
   .queue-policy-row { grid-template-columns: 1fr; }
   .queue-policy-row .p-tag { justify-self: start; }
+  .queue-policy-summary, .queue-command-comparison { grid-template-columns: 1fr; }
 }
 @media (max-width: 480px) {
   .table-card .action-row { grid-template-columns: 1fr; }

@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .arista_config import arista_context_stanzas, matching_command_lines, readable_config
+
 
 ARISTA_IDLE_TIMEOUT_POLICIES = {
     "AS015": {
@@ -29,7 +31,7 @@ def _policy_key(value: Any) -> str:
 
 
 def build_arista_reversion_plan(policy_id: Any, current_config: Any) -> dict[str, Any] | None:
-    """Build the explicitly supported rollback plan from scan evidence.
+    """Build the explicitly supported rollback plan from live pre-check evidence.
 
     These rules intentionally remain policy-specific. The scanner contract for
     AS015 and AS016 is known, while an unknown policy must never receive an
@@ -39,7 +41,7 @@ def build_arista_reversion_plan(policy_id: Any, current_config: Any) -> dict[str
     if not policy_key:
         return None
 
-    source_config = str(current_config or "").replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "\t").strip()
+    source_config = readable_config(current_config)
     if policy_key in ARISTA_PRESENCE_POLICIES:
         policy = ARISTA_PRESENCE_POLICIES[policy_key]
         prefix = str(policy["command"]).lower()
@@ -56,7 +58,7 @@ def build_arista_reversion_plan(policy_id: Any, current_config: Any) -> dict[str
                 "available": False,
                 "policyId": policy_key,
                 "title": policy["title"],
-                "summary": "The scan did not capture the forbidden console-logging line, so it cannot be restored safely.",
+                "summary": "The live pre-check did not capture the forbidden console-logging line, so it cannot be restored safely.",
                 "commands": [],
                 "sourceConfig": source_config,
             }
@@ -70,13 +72,15 @@ def build_arista_reversion_plan(policy_id: Any, current_config: Any) -> dict[str
         }
 
     policy = ARISTA_IDLE_TIMEOUT_POLICIES[policy_key]
-    timeout_match = re.search(r"\bidle-timeout\s+(\d+)\b", source_config, flags=re.IGNORECASE)
+    stanza = next(iter(arista_context_stanzas(source_config, str(policy["context"]))), "")
+    timeout_line = next(iter(matching_command_lines(stanza, "idle-timeout")), "")
+    timeout_match = re.search(r"\bidle-timeout\s+(\d+)\b", timeout_line, flags=re.IGNORECASE)
     if not timeout_match:
         return {
             "available": False,
             "policyId": policy_key,
             "title": policy["title"],
-            "summary": "The scan did not include an idle-timeout value, so a safe rollback command could not be derived.",
+            "summary": "The live pre-check did not include an idle-timeout value in the expected stanza, so a safe rollback command could not be derived.",
             "commands": [],
             "sourceConfig": source_config,
         }
@@ -86,7 +90,7 @@ def build_arista_reversion_plan(policy_id: Any, current_config: Any) -> dict[str
         "available": True,
         "policyId": policy_key,
         "title": policy["title"],
-        "summary": f"Restore the device-specific value captured by the latest scan: idle-timeout {timeout}.",
+        "summary": f"Restore the value captured immediately before remediation: idle-timeout {timeout}.",
         "commands": [policy["context"], f"idle-timeout {timeout}"],
         "sourceConfig": source_config,
     }
