@@ -7,7 +7,7 @@ import { reconcileTicketWithLatestScan } from "./helpers";
 import { enqueueRuntimeDeployment, enqueueRuntimeRollback, getLatestRuntimeTicketId, getRouteValue, updateRuntimeTicketStatus, usePortalDevices, usePortalPolicySettings, usePortalTemplates, usePortalTickets } from "./portalRouteState";
 import { PageHeader } from "./sharedUi";
 import { styles } from "./styles";
-import type { Device, Ticket, TicketStatus } from "./types";
+import type { Device, Finding, Ticket, TicketDevice, TicketStatus } from "./types";
 
 type TicketDetailPageProps = Partial<React.ComponentProps<typeof TicketDetailPage>> & { devices?: Device[] };
 
@@ -44,11 +44,24 @@ export default function TicketDetailPageWrapper(props: TicketDetailPageProps = {
       .then(applyConfirmedTicket)
       .catch((error: unknown) => console.error("Unable to update ticket.", error));
   }, [applyConfirmedTicket, hydratedTicket, tickets]);
-  const handleRollback = React.useCallback(async (currentTicket: Ticket, crTicket: string) => {
-    const queueItem = await enqueueRuntimeRollback(currentTicket, crTicket);
-    if (queueItem.ticket) applyConfirmedTicket(queueItem.ticket);
-    else applyConfirmedTicket({ ...currentTicket, crNumber: crTicket, status: "In Progress", rollback: { ...(currentTicket.rollback ?? { reason: "", commandCount: 0 }), available: false, reason: `Rollback is queued as ${queueItem.queueId}.`, queueId: queueItem.queueId } });
-  }, [applyConfirmedTicket]);
+  const handlePolicyRollback = React.useCallback(async (device: TicketDevice, finding: Finding, crTicket: string) => {
+    if (!hydratedTicket) return;
+    const queueItem = await enqueueRuntimeRollback(hydratedTicket, crTicket, { deviceId: device.deviceId, hostname: device.hostname, policyId: finding.id });
+    if (queueItem.ticket) {
+      applyConfirmedTicket(queueItem.ticket);
+      return;
+    }
+    applyConfirmedTicket({
+      ...hydratedTicket,
+      devices: hydratedTicket.devices.map((item) => item.deviceId !== device.deviceId ? item : {
+        ...item,
+        findings: item.findings.map((entry) => entry.id !== finding.id ? entry : {
+          ...entry,
+          policyRollback: { available: false, status: "Queued", reason: `Rollback is queued as ${queueItem.queueId}.`, queueId: queueItem.queueId },
+        }),
+      }),
+    });
+  }, [applyConfirmedTicket, hydratedTicket]);
 
   if (!hydratedTicket) {
     return (
@@ -70,7 +83,7 @@ export default function TicketDetailPageWrapper(props: TicketDetailPageProps = {
           templates={templates}
           policySettings={policySettings}
           onStatusChange={handleStatusChange}
-          onRollback={handleRollback}
+          onPolicyRollback={handlePolicyRollback}
         />
       </div>
     </DefaultLayout>

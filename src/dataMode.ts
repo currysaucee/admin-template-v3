@@ -217,10 +217,10 @@ export async function enqueueRealDeployment(ticketId: string, crTicket: string):
   return payload.queueItem;
 }
 
-export async function enqueueRealRollback(ticketId: string, crTicket: string): Promise<DeploymentQueueItem> {
+export async function enqueueRealRollback(ticketId: string, crTicket: string, target?: { deviceId: string; hostname: string; policyId: string }): Promise<DeploymentQueueItem> {
   const payload = await requestJson<{ queueItem?: DeploymentQueueItem }>(endpoint("deployment-queue/rollback/"), {
     method: "POST",
-    body: JSON.stringify({ ticketId, crTicket }),
+    body: JSON.stringify({ ticketId, crTicket, ...target }),
   });
   if (!payload.queueItem) throw new Error("Backend did not return a queued rollback item.");
   return payload.queueItem;

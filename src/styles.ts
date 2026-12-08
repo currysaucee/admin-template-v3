@@ -168,6 +168,17 @@ html, body, #root { max-width: 100%; overflow-x: hidden; }
 .scope-change-note { color: #b45309 !important; font-weight: 850; }
 .finding-result-note { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: #f0fdf4; color: #166534; font-weight: 700; }
 .finding-result-note.failed { background: #fef2f2; color: #991b1b; }
+.finding-result-note { display: grid; gap: 3px; }
+.finding-result-note span { color: inherit; font-size: 12px; font-weight: 500; line-height: 1.45; opacity: .86; }
+.finding-runtime-rollback { margin-top: 12px; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; }
+.finding-runtime-rollback-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 12px 14px; border-bottom: 1px solid #e2e8f0; }
+.finding-runtime-rollback-header > div { display: grid; gap: 3px; }
+.finding-runtime-rollback-header strong { color: #0f172a; font-size: 13px; }
+.finding-runtime-rollback-header span { color: #64748b; font-size: 12px; line-height: 1.45; }
+.finding-runtime-rollback .command-block { margin: 12px 14px; }
+.finding-runtime-rollback-footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 0 14px 12px; }
+.finding-runtime-rollback-footer > span { color: #64748b; font-size: 12px; line-height: 1.45; }
+@media (max-width: 640px) { .finding-runtime-rollback-footer { align-items: stretch; flex-direction: column; } }
 .fix-availability-cell, .template-availability-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .fix-availability-cell { display: grid; justify-items: start; gap: 8px; min-width: 280px; }
 .finding-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(90px, 1fr)); gap: 8px; width: min(280px, 100%); }

@@ -24,7 +24,7 @@ import {
   updateRealTicketStatus,
 } from "./dataMode";
 import { formatDate, findFindingKey, getTemplateCommandCount, hasExecutableFix, resolveTemplateForDevice } from "./helpers";
-import type { DeploymentQueueItem, DeploymentWorkerHealth, Device, PolicySetting, ReachabilityFilter, RemediationTemplate, TemplateRequest, Ticket, TicketDevice, TicketStatus, UserRole } from "./types";
+import type { DeploymentQueueItem, DeploymentWorkerHealth, Device, PolicyRollbackTarget, PolicySetting, ReachabilityFilter, RemediationTemplate, TemplateRequest, Ticket, TicketDevice, TicketStatus, UserRole } from "./types";
 
 export const portalRoutePaths = {
   dashboard: "/dashboard",
@@ -322,8 +322,8 @@ export async function enqueueRuntimeDeployment(ticket: Ticket, crTicket: string)
   return enqueueRealDeployment(ticket.id, crTicket);
 }
 
-export async function enqueueRuntimeRollback(ticket: Ticket, crTicket: string) {
-  return enqueueRealRollback(ticket.id, crTicket);
+export async function enqueueRuntimeRollback(ticket: Ticket, crTicket: string, target?: PolicyRollbackTarget) {
+  return enqueueRealRollback(ticket.id, crTicket, target);
 }
 
 export type CreateTicketState = {

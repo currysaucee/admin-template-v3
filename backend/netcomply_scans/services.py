@@ -1141,12 +1141,119 @@ def grouped_hcc_request_payload(records: list[HCCRequestRecord]) -> dict[str, An
             for device in row_devices
             if isinstance(device, dict)
         )
-    return {
+    grouped = {
         **grouped_payload,
         "id": records[0].request_id,
         "devices": grouped_devices,
         "rollback": ticket_rollback_metadata(records[0].request_id, grouped_devices),
     }
+    return attach_ticket_execution_evidence(grouped)
+
+
+def queue_execution_mode(item: DeploymentQueueItem) -> str:
+    return str((item.execution_plan or {}).get("executionMode") or "normal")
+
+
+def queue_device_matches(device: dict[str, Any], *, device_id: Any = "", hostname: Any = "", management_ip: Any = "") -> bool:
+    expected = {str(value).strip().lower() for value in (device_id, hostname, management_ip) if str(value or "").strip()}
+    actual = {
+        str(value).strip().lower()
+        for value in (device.get("id"), device.get("deviceId"), device.get("parentRequestId"), device.get("hostname"), device.get("managementIp"))
+        if str(value or "").strip()
+    }
+    return bool(expected.intersection(actual))
+
+
+def queue_finding_matches(finding: dict[str, Any], policy_id: Any) -> bool:
+    expected = normalize_policy_id(policy_id)
+    return expected in {
+        normalize_policy_id(finding.get("policyId")),
+        normalize_policy_id(finding.get("policyUuid")),
+        normalize_policy_id(finding.get("sourcePolicyId")),
+        normalize_policy_id(finding.get("id")),
+        normalize_policy_id(finding.get("templateKey")),
+    }
+
+
+def attach_ticket_execution_evidence(ticket: dict[str, Any]) -> dict[str, Any]:
+    ticket_id = str(ticket.get("id") or "").strip()
+    if not ticket_id:
+        return ticket
+    queue_items = list(
+        DeploymentQueueItem.objects.using(scan_db_alias()).filter(ticket_id=ticket_id).order_by("-id")
+    )
+    normal_run = next(
+        (item for item in queue_items if queue_execution_mode(item) not in {"manual-rollback", "policy-rollback", "developer-ad-hoc"}),
+        None,
+    )
+    policy_rollbacks = [item for item in queue_items if queue_execution_mode(item) == "policy-rollback"]
+    normal_devices = ((normal_run.execution_plan or {}).get("devices") or []) if normal_run else []
+
+    enriched_devices: list[dict[str, Any]] = []
+    for ticket_device in ticket.get("devices") or []:
+        normal_device = next((device for device in normal_devices if queue_device_matches(
+            device,
+            device_id=ticket_device.get("parentRequestId") or ticket_device.get("deviceId") or ticket_device.get("id"),
+            hostname=ticket_device.get("hostname"),
+            management_ip=ticket_device.get("managementIp"),
+        )), None)
+        enriched_findings: list[dict[str, Any]] = []
+        for ticket_finding in ticket_device.get("findings") or []:
+            policy_id = normalize_policy_id(ticket_finding.get("id") or ticket_finding.get("templateKey"))
+            executed_finding = next(
+                (finding for finding in ((normal_device or {}).get("findings") or []) if queue_finding_matches(finding, policy_id)),
+                None,
+            )
+            rollback_item = next((item for item in policy_rollbacks if any(
+                queue_device_matches(
+                    rollback_device,
+                    device_id=ticket_device.get("parentRequestId") or ticket_device.get("deviceId") or ticket_device.get("id"),
+                    hostname=ticket_device.get("hostname"),
+                    management_ip=ticket_device.get("managementIp"),
+                ) and any(queue_finding_matches(finding, policy_id) for finding in rollback_device.get("findings") or [])
+                for rollback_device in (item.execution_plan or {}).get("devices") or []
+            )), None)
+            runtime_plan = (executed_finding or {}).get("runtimeRollbackPlan")
+            rollback_commands = runtime_plan.get("commands") if isinstance(runtime_plan, dict) else []
+            execution_status = str((executed_finding or {}).get("status") or "")
+            rollback_available = bool(
+                (executed_finding or {}).get("implementationAttempted")
+                and execution_status in {"Executed", "Reversion Required"}
+                and any(str(command).strip() for command in (rollback_commands or []))
+                and rollback_item is None
+            )
+            if rollback_item is None:
+                rollback_status = "Available" if rollback_available else "Unavailable"
+                rollback_reason = "Live rollback commands are ready for this policy." if rollback_available else "This policy has no completed implementation with captured live rollback commands."
+                rollback_queue_id = ""
+            elif rollback_item.status in {"Queued", "Waiting", "Processing"}:
+                rollback_status = "Queued"
+                rollback_reason = f"Rollback is queued as {rollback_item.queue_id}."
+                rollback_queue_id = rollback_item.queue_id
+            elif rollback_item.status == "Complete":
+                rollback_status = "Completed"
+                rollback_reason = f"Rollback completed under {rollback_item.queue_id}."
+                rollback_queue_id = rollback_item.queue_id
+            else:
+                rollback_status = "Failed"
+                rollback_reason = rollback_item.last_error or f"Rollback {rollback_item.queue_id} did not complete."
+                rollback_queue_id = rollback_item.queue_id
+            enriched_findings.append({
+                **ticket_finding,
+                "executionStatus": execution_status,
+                "executionReason": str((executed_finding or {}).get("reason") or ""),
+                "implementationAttempted": bool((executed_finding or {}).get("implementationAttempted")),
+                "runtimeRollbackPlan": runtime_plan,
+                "rollbackCapturedAt": str((executed_finding or {}).get("rollbackCapturedAt") or ""),
+                "policyRollback": {
+                    "available": rollback_available,
+                    "status": rollback_status,
+                    "reason": rollback_reason,
+                    "queueId": rollback_queue_id,
+                },
+            })
+        enriched_devices.append({**ticket_device, "findings": enriched_findings})
+    return {**ticket, "devices": enriched_devices}
 
 
 def parse_implementation_time(value: Any) -> datetime:
@@ -1726,6 +1833,109 @@ def enqueue_ticket_rollback(ticket_id: str, cr_ticket: str, actor: str = "Curren
         item.ticket_payload["rollback"]["queueId"] = item.queue_id
         item.ticket_payload["rollback"]["reason"] = f"Rollback is queued as {item.queue_id}."
         item.save(using=db_alias, update_fields=["ticket_payload", "updated_at"])
+        return serialize_deployment_queue_item(item)
+
+
+def enqueue_policy_rollback(
+    ticket_id: str,
+    *,
+    device_id: str = "",
+    hostname: str = "",
+    policy_id: str,
+    cr_ticket: str,
+    actor: str = "Current User",
+) -> dict[str, Any]:
+    db_alias = scan_db_alias()
+    cr_ticket = str(cr_ticket or "").strip()
+    policy_id = normalize_policy_id(policy_id)
+    if not cr_ticket:
+        raise ValueError("CR number is required before initiating rollback.")
+    if not policy_id:
+        raise ValueError("Policy ID is required before initiating rollback.")
+    if not str(device_id or hostname).strip():
+        raise ValueError("Device ID or hostname is required before initiating rollback.")
+
+    with transaction.atomic(using=db_alias):
+        records = list(
+            HCCRequestRecord.objects.using(db_alias).select_for_update()
+            .filter(request_id=ticket_id).order_by("id")
+        )
+        if not records:
+            raise ValueError(f"Request {ticket_id} was not found")
+        queue_items = list(
+            DeploymentQueueItem.objects.using(db_alias).select_for_update()
+            .filter(ticket_id=ticket_id).order_by("-id")
+        )
+        existing = next((item for item in queue_items if queue_execution_mode(item) == "policy-rollback" and any(
+            queue_device_matches(device, device_id=device_id, hostname=hostname)
+            and any(queue_finding_matches(finding, policy_id) for finding in device.get("findings") or [])
+            for device in (item.execution_plan or {}).get("devices") or []
+        )), None)
+        if existing is not None:
+            raise ValueError(f"Rollback for {hostname or device_id} / {policy_id} already exists as {existing.queue_id} with status {existing.status}.")
+
+        normal_run = next((item for item in queue_items if queue_execution_mode(item) not in {"manual-rollback", "policy-rollback", "developer-ad-hoc"}), None)
+        if normal_run is None:
+            raise ValueError("No completed deployment evidence is available for this request.")
+        source_device = next((device for device in (normal_run.execution_plan or {}).get("devices") or [] if queue_device_matches(
+            device, device_id=device_id, hostname=hostname
+        )), None)
+        if source_device is None:
+            raise ValueError(f"No deployment evidence was found for device {hostname or device_id}.")
+        source_finding = next((finding for finding in source_device.get("findings") or [] if queue_finding_matches(finding, policy_id)), None)
+        if source_finding is None:
+            raise ValueError(f"No deployment evidence was found for policy {policy_id} on {hostname or device_id}.")
+        rollback_plan = source_finding.get("runtimeRollbackPlan") if isinstance(source_finding, dict) else None
+        commands = rollback_plan.get("commands") if isinstance(rollback_plan, dict) else []
+        commands = [str(command).strip() for command in (commands or []) if str(command).strip()]
+        if not source_finding.get("implementationAttempted") or source_finding.get("status") not in {"Executed", "Reversion Required"}:
+            raise ValueError("This policy was not implemented, so it cannot be rolled back.")
+        if not commands:
+            raise ValueError("No live rollback commands were captured for this policy.")
+
+        matching_record = next((record for record in records if str(inherited_request_id(record) or "") == str(source_device.get("id") or "")), records[0])
+        inherited_request_id(matching_record, required=True)
+        if hasattr(matching_record, "cr_ticket"):
+            setattr(matching_record, "cr_ticket", cr_ticket)
+        matching_record.payload = {**matching_record.payload, "crNumber": cr_ticket, "cr_ticket": cr_ticket}
+        matching_record.save(using=db_alias)
+
+        grouped = grouped_hcc_request_payload(records)
+        now = timezone.now()
+        rollback_finding = {
+            "policyId": policy_id,
+            "sourcePolicyId": policy_id,
+            "title": f"Rollback {source_finding.get('title') or policy_id}",
+            "status": "Pending Execution",
+            "reason": "Per-policy rollback requested using the live configuration captured immediately before implementation.",
+            "implementationCommands": commands,
+            "prePostCheckCommands": [],
+            "runtimeRollbackPlan": rollback_plan,
+        }
+        rollback_device = {
+            "id": source_device.get("id"),
+            "deviceId": device_id,
+            "hostname": source_device.get("hostname") or hostname,
+            "managementIp": source_device.get("managementIp"),
+            "hardwareType": source_device.get("hardwareType"),
+            "findings": [rollback_finding],
+        }
+        execution_plan = {
+            "ticketId": ticket_id,
+            "cr_ticket": cr_ticket,
+            "executionMode": "policy-rollback",
+            "sourceQueueId": normal_run.queue_id,
+            "devices": [rollback_device],
+        }
+        item = DeploymentQueueItem.objects.using(db_alias).create(
+            queue_id=f"PRBQ-{now.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}",
+            ticket_id=ticket_id,
+            ticket_payload={**grouped, "crNumber": cr_ticket, "cr_ticket": cr_ticket, "queuedBy": actor, "executionMode": "policy-rollback"},
+            execution_plan=execution_plan,
+            status="Queued",
+            queued_at=now,
+            available_at=now,
+        )
         return serialize_deployment_queue_item(item)
 
 
@@ -2600,7 +2810,8 @@ def claim_next_deployment_queue_item(worker_id: str) -> DeploymentQueueItem | No
             item.started_at = timezone.now()
         item.attempt_count += 1
         item.save(using=db_alias)
-        update_hcc_request_payload_status(item.ticket_id, item.ticket_payload, "In Progress")
+        if queue_execution_mode(item) != "policy-rollback":
+            update_hcc_request_payload_status(item.ticket_id, item.ticket_payload, "In Progress")
         return item
 
 
@@ -2612,7 +2823,9 @@ def process_next_deployment_queue_item(worker_id: str = "netcomply-worker") -> d
 
     try:
         plan = item.execution_plan or build_deployment_execution_plan(item.ticket_payload)
-        is_manual_rollback = plan.get("executionMode") == "manual-rollback"
+        execution_mode = str(plan.get("executionMode") or "normal")
+        is_manual_rollback = execution_mode == "manual-rollback"
+        is_policy_rollback = execution_mode == "policy-rollback"
         all_findings = [finding for device in plan["devices"] for finding in device["findings"]]
         next_step = next(
             (
@@ -2628,8 +2841,9 @@ def process_next_deployment_queue_item(worker_id: str = "netcomply-worker") -> d
             item.completed_at = timezone.now()
             item.execution_plan = plan
             item.save(using=db_alias)
-            final_status = "Rollback Completed" if is_manual_rollback else ("Complete" if item.status == "Complete" else "Skipped")
-            update_hcc_request_payload_status(item.ticket_id, item.ticket_payload, final_status)
+            if not is_policy_rollback:
+                final_status = "Rollback Completed" if is_manual_rollback else ("Complete" if item.status == "Complete" else "Skipped")
+                update_hcc_request_payload_status(item.ticket_id, item.ticket_payload, final_status)
             return {"claimed": True, "queueItem": serialize_deployment_queue_item(item)}
 
         device, finding = next_step
@@ -2644,7 +2858,7 @@ def process_next_deployment_queue_item(worker_id: str = "netcomply-worker") -> d
         step_result: dict[str, Any] | None = None
         reversion_required = False
         check_payload = None
-        if plan.get("executionMode") not in {"developer-ad-hoc", "manual-rollback"}:
+        if execution_mode not in {"developer-ad-hoc", "manual-rollback", "policy-rollback"}:
             check_payload = build_executor_check_payload(
                 device,
                 finding,
@@ -2769,18 +2983,21 @@ def process_next_deployment_queue_item(worker_id: str = "netcomply-worker") -> d
             item.status = "Failed"
             item.completed_at = timezone.now()
             item.last_error = finding.get("reason") or "Post-check failed; manual reversion is required."
-            update_hcc_request_payload_status(item.ticket_id, item.ticket_payload, "Failed")
+            if not is_policy_rollback:
+                update_hcc_request_payload_status(item.ticket_id, item.ticket_payload, "Failed")
         elif remaining:
             delay_seconds = max(0, int(getattr(settings, "HCC_DEPLOYMENT_STEP_DELAY_SECONDS", 600)))
             item.status = "Waiting"
             item.available_at = timezone.now() + timedelta(seconds=delay_seconds)
             item.completed_at = None
-            update_hcc_request_payload_status(item.ticket_id, item.ticket_payload, "In Progress")
+            if not is_policy_rollback:
+                update_hcc_request_payload_status(item.ticket_id, item.ticket_payload, "In Progress")
         else:
             final_findings = [queued_finding for queued_device in plan["devices"] for queued_finding in queued_device["findings"]]
             item.status = "Skipped" if final_findings and all(queued_finding.get("status") == "Skipped" for queued_finding in final_findings) else "Complete"
             item.completed_at = timezone.now()
-            update_hcc_request_payload_status(item.ticket_id, item.ticket_payload, "Rollback Completed" if is_manual_rollback else item.status)
+            if not is_policy_rollback:
+                update_hcc_request_payload_status(item.ticket_id, item.ticket_payload, "Rollback Completed" if is_manual_rollback else item.status)
         item.save(using=db_alias)
         return {"claimed": True, "queueItem": serialize_deployment_queue_item(item)}
     except Exception as exc:
@@ -2801,9 +3018,11 @@ def process_next_deployment_queue_item(worker_id: str = "netcomply-worker") -> d
         item.completed_at = timezone.now()
         item.save(using=db_alias)
         cache_executor_response(item.ticket_id, failure_result)
-        update_hcc_request_payload_status(
-            item.ticket_id,
-            item.ticket_payload,
-            "Rollback Failed" if (item.execution_plan or {}).get("executionMode") == "manual-rollback" else "Failed",
-        )
+        failed_mode = str((item.execution_plan or {}).get("executionMode") or "normal")
+        if failed_mode != "policy-rollback":
+            update_hcc_request_payload_status(
+                item.ticket_id,
+                item.ticket_payload,
+                "Rollback Failed" if failed_mode == "manual-rollback" else "Failed",
+            )
         return {"claimed": True, "queueItem": serialize_deployment_queue_item(item)}

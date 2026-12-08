@@ -12,6 +12,7 @@ from .services import (
     delete_policy_settings,
     enqueue_ticket_for_deployment,
     enqueue_ticket_rollback,
+    enqueue_policy_rollback,
     create_and_release_ad_hoc_ticket,
     extract_policy_settings_from_docx,
     get_cached_executor_response,
@@ -309,11 +310,23 @@ def deployment_rollback(request):
     ticket_id = str(payload.get("ticketId") or "").strip()
     cr_ticket = str(payload.get("crTicket") or payload.get("cr_ticket") or "").strip()
     actor = str(payload.get("actor") or "Current User")
+    device_id = str(payload.get("deviceId") or payload.get("device_id") or "").strip()
+    hostname = str(payload.get("hostname") or "").strip()
+    policy_id = str(payload.get("policyId") or payload.get("policy_id") or "").strip()
     if not ticket_id:
         return JsonResponse({"detail": "ticketId is required"}, status=400)
     if not cr_ticket:
         return JsonResponse({"detail": "crTicket is required"}, status=400)
     try:
+        if policy_id and (device_id or hostname):
+            return JsonResponse({"queueItem": enqueue_policy_rollback(
+                ticket_id,
+                device_id=device_id,
+                hostname=hostname,
+                policy_id=policy_id,
+                cr_ticket=cr_ticket,
+                actor=actor,
+            )})
         return JsonResponse({"queueItem": enqueue_ticket_rollback(ticket_id, cr_ticket=cr_ticket, actor=actor)})
     except Exception as exc:
         return JsonResponse({"detail": f"Unable to queue rollback: {exc}"}, status=400)

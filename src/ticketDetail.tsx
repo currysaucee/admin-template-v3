@@ -2,24 +2,25 @@ import React from "react";
 import { Tag } from "primereact/tag";
 import { Card } from "primereact/card";
 
-import type { PolicySetting, RemediationTemplate, Ticket, TicketStatus } from "./types";
+import type { Finding, PolicySetting, RemediationTemplate, Ticket, TicketDevice, TicketStatus } from "./types";
 import { findPolicySettingForFinding, formatDateTime, getDeploymentRunForTemplate, getStatusSeverity, getTicketReconciliationSummary, isFindingNoLongerDetected, isSupportedPolicyFinding, resolveTemplateForDevice } from "./helpers";
 import { FindingDetailCard } from "./remediationViews";
 import { MetaTile, PageHeader, TicketActions } from "./sharedUi";
 
-export function TicketDetailPage({ ticket, templates, policySettings, onStatusChange, onRollback }: { ticket: Ticket; templates: RemediationTemplate[]; policySettings: PolicySetting[]; onStatusChange: (id: string, status: TicketStatus, crTicket?: string) => void; onRollback?: (ticket: Ticket, crTicket: string) => Promise<void> | void }) {
+export function TicketDetailPage({ ticket, templates, policySettings, onStatusChange, onPolicyRollback }: { ticket: Ticket; templates: RemediationTemplate[]; policySettings: PolicySetting[]; onStatusChange: (id: string, status: TicketStatus, crTicket?: string) => void; onPolicyRollback?: (device: TicketDevice, finding: Finding, crTicket: string) => Promise<void> | void }) {
   const completedDevices = ticket.devices.filter((device) => device.deploymentRun?.status === "Successful").length;
   const failedDevices = ticket.devices.filter((device) => device.deploymentRun?.status === "Failed").length;
   const pendingDevices = ticket.devices.length - completedDevices - failedDevices;
   const hasDeviceResults = completedDevices > 0 || failedDevices > 0;
   const reconciliation = getTicketReconciliationSummary(ticket);
+  const hasExecutionEvidence = ticket.devices.some((device) => device.findings.some((finding) => Boolean(finding.executionStatus)));
 
   return (
     <section className="page-content">
       <div className="detail-header-row ticket-detail-action-row">
         <PageHeader title="HCC Request Details" subtitle="Review request scope, planned window, and finding-level remediation evidence." />
         <div className="detail-actions">
-          <TicketActions ticket={ticket} showView={false} onStatusChange={onStatusChange} onRollback={onRollback} />
+          <TicketActions ticket={ticket} showView={false} onStatusChange={onStatusChange} />
         </div>
       </div>
       <Card className="device-detail-card">
@@ -40,8 +41,7 @@ export function TicketDetailPage({ ticket, templates, policySettings, onStatusCh
           <MetaTile label="Failed Devices" value={String(failedDevices)} />
           <MetaTile label="Not Completed" value={String(pendingDevices)} />
         </div>}
-        {reconciliation.hasChangedScope && <div className={`latest-scan-reconcile-box ${reconciliation.allResolved ? "all-resolved" : ""}`}><i className="pi pi-info-circle" /><div><strong>{reconciliation.allResolved ? "Request no longer has active findings in the latest scan" : "Request scope changed after the latest scan"}</strong><p>{reconciliation.allResolved ? "All findings in this request are no longer detected. The remediation should not push configuration unless a new scan reopens the findings." : `${reconciliation.skipped} of ${reconciliation.total} finding${reconciliation.total === 1 ? "" : "s"} will be skipped because the latest scan no longer detects them. Remaining active findings can still proceed.`}</p></div></div>}
-        {ticket.rollback && <div className={`latest-scan-reconcile-box ${ticket.rollback.available ? "" : "all-resolved"}`}><i className={`pi ${ticket.rollback.available ? "pi-history" : "pi-info-circle"}`} /><div><strong>{ticket.rollback.available ? "Manual rollback available" : "Manual rollback unavailable"}</strong><p>{ticket.rollback.reason}{ticket.rollback.available && ticket.rollback.expiresAt ? ` Window closes ${formatDateTime(ticket.rollback.expiresAt)}.` : ""}</p></div></div>}
+        {!hasExecutionEvidence && reconciliation.hasChangedScope && <div className={`latest-scan-reconcile-box ${reconciliation.allResolved ? "all-resolved" : ""}`}><i className="pi pi-info-circle" /><div><strong>{reconciliation.allResolved ? "Request no longer has active findings in the latest scan" : "Request scope changed after the latest scan"}</strong><p>{reconciliation.allResolved ? "All findings in this request are no longer detected. The remediation should not push configuration unless a new scan reopens the findings." : `${reconciliation.skipped} of ${reconciliation.total} finding${reconciliation.total === 1 ? "" : "s"} will be skipped because the latest scan no longer detects them. Remaining active findings can still proceed.`}</p></div></div>}
       </Card>
       <div className="finding-detail-list">
         {ticket.devices.map((device) => {
@@ -56,12 +56,13 @@ export function TicketDetailPage({ ticket, templates, policySettings, onStatusCh
             </div>
             {requiresReversion && <div className="device-reversion-warning"><i className="pi pi-exclamation-triangle" /><div><strong>Reversion required</strong><p>Notify the responsible engineer and execute the approved reversion plan for this device.</p></div></div>}
             {device.findings.map((finding) => {
-              const noLongerDetected = isFindingNoLongerDetected(finding);
+              const hasFindingExecutionEvidence = Boolean(finding.executionStatus);
+              const noLongerDetected = !hasFindingExecutionEvidence && isFindingNoLongerDetected(finding);
               const template = resolveTemplateForDevice(device, finding, templates, policySettings);
               const policySetting = template?.policySettingId ? policySettings.find((setting) => setting.id === template.policySettingId) : findPolicySettingForFinding(finding, policySettings);
               const evidenceRun = getDeploymentRunForTemplate(device.deploymentRun ?? ticket.deploymentRun, template);
               const executionResult = device.deploymentRun?.findingResults?.find((result) => result.findingId === finding.id);
-              return <FindingDetailCard key={finding.id} finding={finding} template={template} policySetting={policySetting} policySupported={isSupportedPolicyFinding(finding, policySettings)} run={evidenceRun} executionResult={noLongerDetected ? undefined : executionResult} skipRemediationReason={noLongerDetected ? finding.latestScanNote : undefined} implementationOnly defaultExpanded={Boolean(noLongerDetected || evidenceRun || executionResult)} />;
+              return <FindingDetailCard key={finding.id} finding={finding} template={template} policySetting={policySetting} policySupported={isSupportedPolicyFinding(finding, policySettings)} run={evidenceRun} executionResult={noLongerDetected ? undefined : executionResult} skipRemediationReason={noLongerDetected ? finding.latestScanNote : undefined} implementationOnly defaultExpanded={Boolean(hasFindingExecutionEvidence || noLongerDetected || evidenceRun || executionResult)} onRollback={onPolicyRollback ? (targetFinding, crTicket) => onPolicyRollback(device, targetFinding, crTicket) : undefined} />;
             })}
           </Card>
         })}

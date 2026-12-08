@@ -26,6 +26,24 @@ export type Finding = {
     commands: string[];
     sourceConfig: string;
   } | null;
+  executionStatus?: "Pending Execution" | "Executed" | "Skipped" | "Reversion Required" | string;
+  executionReason?: string;
+  implementationAttempted?: boolean;
+  rollbackCapturedAt?: string;
+  runtimeRollbackPlan?: {
+    available: boolean;
+    policyId: string;
+    title: string;
+    summary: string;
+    commands: string[];
+    sourceConfig: string;
+  } | null;
+  policyRollback?: {
+    available: boolean;
+    status: "Available" | "Unavailable" | "Queued" | "Completed" | "Failed" | string;
+    reason: string;
+    queueId?: string;
+  };
   activeTicket?: {
     ticketId: string;
     plannedStart: string;
@@ -116,6 +134,12 @@ export type TicketDevice = {
   configSnapshotFilename?: string;
   findings: Finding[];
   deploymentRun?: DeploymentRunResult;
+};
+
+export type PolicyRollbackTarget = {
+  deviceId: string;
+  hostname: string;
+  policyId: string;
 };
 
 export type FindingExecutionStatus = "Executed Successfully" | "Skipped" | "Validation Failed";
