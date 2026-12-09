@@ -166,11 +166,8 @@ html, body, #root { max-width: 100%; overflow-x: hidden; }
 .latest-scan-reconcile-box strong, .latest-scan-skip-box strong { display: block; }
 .latest-scan-reconcile-box p, .latest-scan-skip-box p { margin: 4px 0 0; line-height: 1.45; color: inherit; }
 .scope-change-note { color: #b45309 !important; font-weight: 850; }
-.finding-result-note { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: #f0fdf4; color: #166534; font-weight: 700; }
-.finding-result-note.failed { background: #fef2f2; color: #991b1b; }
-.finding-result-note { display: grid; gap: 3px; }
-.finding-result-note span { color: inherit; font-size: 12px; font-weight: 500; line-height: 1.45; opacity: .86; }
-.finding-runtime-rollback { margin-top: 12px; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; }
+.finding-runtime-rollback { min-width: 0; height: 100%; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; }
+.finding-runtime-rollback.unavailable { height: auto; border-style: dashed; }
 .finding-runtime-rollback-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 12px 14px; border-bottom: 1px solid #e2e8f0; }
 .finding-runtime-rollback-header > div { display: grid; gap: 3px; }
 .finding-runtime-rollback-header strong { color: #0f172a; font-size: 13px; }

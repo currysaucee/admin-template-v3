@@ -28,11 +28,24 @@ function ActiveTicketWarning({ finding }: { finding: Finding }) {
   );
 }
 
-function RemediationJourney({ finding, agreedSetting, template, run, implementationOnly, policySetting, showPolicyModel, showFailureBehaviour }: { finding: Finding; agreedSetting: string; template?: RemediationTemplate; run?: DeploymentRunResult; implementationOnly: boolean; policySetting?: PolicySetting; showPolicyModel?: boolean; showFailureBehaviour?: boolean }) {
+function RuntimeRollbackPanel({ finding, onRollback }: { finding: Finding; onRollback?: () => void }) {
+  const commands = finding.runtimeRollbackPlan?.commands ?? [];
+  if (commands.length === 0) return <div className="finding-runtime-rollback unavailable"><div className="finding-runtime-rollback-header"><div><strong>Live Rollback Commands</strong><span>No runtime rollback commands were captured.</span></div></div></div>;
+  return (
+    <div className="finding-runtime-rollback">
+      <div className="finding-runtime-rollback-header"><div><strong>Live Rollback Commands</strong><span>{finding.runtimeRollbackPlan?.summary || "Captured immediately before implementation."}</span></div>{finding.policyRollback && <Tag value={finding.policyRollback.status} severity={finding.policyRollback.status === "Completed" ? "success" : finding.policyRollback.status === "Failed" ? "danger" : finding.policyRollback.available ? "info" : "secondary"} rounded />}</div>
+      <div className="command-list compact-command-list">{commands.map((command, index) => <div key={`${command}-${index}`} className="command-line"><span>{index + 1}</span><code>{formatConfigText(command)}</code></div>)}</div>
+      <div className="finding-runtime-rollback-footer"><span>{finding.policyRollback?.reason || "This evidence remains attached to the request."}</span>{finding.policyRollback?.available && onRollback && <Button label="Revert This Policy" icon="pi pi-history" severity="warning" outlined size="small" onClick={onRollback} />}</div>
+    </div>
+  );
+}
+
+function RemediationJourney({ finding, agreedSetting, template, run, implementationOnly, policySetting, showPolicyModel, showFailureBehaviour, rollbackAction }: { finding: Finding; agreedSetting: string; template?: RemediationTemplate; run?: DeploymentRunResult; implementationOnly: boolean; policySetting?: PolicySetting; showPolicyModel?: boolean; showFailureBehaviour?: boolean; rollbackAction?: () => void }) {
   return (
     <div className="remediation-journey">
       <section className="remediation-lane current-state-lane">
         <div className="setting-evidence current"><strong>Current Setting</strong><pre>{formatConfigText(finding.currentValue || finding.reason) || "Current setting was not included in the scan payload."}</pre></div>
+        {finding.executionStatus && <RuntimeRollbackPanel finding={finding} onRollback={rollbackAction} />}
       </section>
       <section className="remediation-lane target-state-lane">
         <div className="setting-evidence agreed"><strong>Agreed Setting</strong><pre>{formatConfigText(agreedSetting) || "No agreed setting is configured."}</pre></div>
@@ -53,7 +66,6 @@ export function FindingDetailCard({ finding, template, run, executionResult, def
   const recordedStatus = finding.executionStatus || "";
   const isSkippedByLatestScan = !recordedStatus && Boolean(skipRemediationReason);
   const displayedStatus = finding.policyRollback?.status === "Completed" ? "Reverted" : recordedStatus;
-  const rollbackCommands = finding.runtimeRollbackPlan?.commands ?? [];
   const displayTitle = getFindingDisplayTitle(finding, policySetting ? [policySetting] : []);
   const agreedSetting = policySetting?.settingPayload || finding.expectedValue || template?.agreedSetting || "";
   const confirmRollback = async () => {
@@ -80,14 +92,7 @@ export function FindingDetailCard({ finding, template, run, executionResult, def
       <ActiveTicketWarning finding={finding} />
       {expanded && <>
       {isSkippedByLatestScan && <div className="latest-scan-skip-box"><i className="pi pi-info-circle" /><div><strong>Execution will skip this finding</strong><p>{skipRemediationReason}</p></div></div>}
-      <RemediationJourney finding={finding} agreedSetting={agreedSetting} template={template} run={run} implementationOnly={implementationOnly} policySetting={policySetting} showPolicyModel={showPolicyModel} />
-      {recordedStatus && <div className={`finding-result-note ${recordedStatus === "Reversion Required" ? "failed" : ""}`}><strong>{recordedStatus}</strong>{finding.executionReason && <span>{finding.executionReason}</span>}</div>}
-      {rollbackCommands.length > 0 && <div className="finding-runtime-rollback">
-        <div className="finding-runtime-rollback-header"><div><strong>Live rollback commands</strong><span>{finding.runtimeRollbackPlan?.summary || "Captured immediately before implementation."}</span></div>{finding.policyRollback && <Tag value={finding.policyRollback.status} severity={finding.policyRollback.status === "Completed" ? "success" : finding.policyRollback.status === "Failed" ? "danger" : finding.policyRollback.available ? "info" : "secondary"} rounded />}</div>
-        <div className="command-list compact-command-list">{rollbackCommands.map((command, index) => <div key={`${command}-${index}`} className="command-line"><span>{index + 1}</span><code>{formatConfigText(command)}</code></div>)}</div>
-        <div className="finding-runtime-rollback-footer"><span>{finding.policyRollback?.reason || "This evidence remains attached to the request."}</span>{finding.policyRollback?.available && onRollback && <Button label="Revert This Policy" icon="pi pi-history" severity="warning" outlined size="small" onClick={() => setShowRollbackDialog(true)} />}</div>
-      </div>}
-      {executionResult?.message && <div className={`finding-result-note ${executionFailed ? "failed" : ""}`}>{executionResult.message}</div>}
+      <RemediationJourney finding={finding} agreedSetting={agreedSetting} template={template} run={run} implementationOnly={implementationOnly} policySetting={policySetting} showPolicyModel={showPolicyModel} rollbackAction={onRollback ? () => setShowRollbackDialog(true) : undefined} />
       </>}
       <Dialog visible={showRollbackDialog} onHide={() => { if (!rollbackSubmitting) setShowRollbackDialog(false); }} header={`Revert ${finding.id}`} style={{ width: "min(30rem, calc(100vw - 2rem))" }} modal footer={<div className="release-dialog-footer"><Button label="Cancel" outlined disabled={rollbackSubmitting} onClick={() => setShowRollbackDialog(false)} /><Button label="Confirm Revert" icon="pi pi-history" severity="warning" loading={rollbackSubmitting} disabled={!rollbackCrTicket.trim()} onClick={() => void confirmRollback()} /></div>}>
         <div className="release-dialog-body"><p>Only this policy on this device will be reverted using the live commands shown above.</p><label htmlFor={`policy-rollback-cr-${finding.id}`}>Rollback CR Number</label><InputText id={`policy-rollback-cr-${finding.id}`} value={rollbackCrTicket} onChange={(event) => setRollbackCrTicket(event.target.value)} placeholder="e.g. CR12345678" autoFocus />{rollbackError && <small className="p-error">{rollbackError}</small>}</div>
