@@ -375,7 +375,7 @@ export function createPendingTicket(currentRole: UserRole, selectedTicketDevices
     devices: selectedTicketDevices,
     plannedStart: formatDate(state.plannedStart),
     plannedEnd: "",
-    status: "Pending Approval",
+    status: "Approved",
     implementationPlan: "",
     backoutPlan: "",
     createdAt: formatDate(new Date()),

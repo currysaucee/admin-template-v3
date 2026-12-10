@@ -7,6 +7,8 @@ import { Divider } from "primereact/divider";
 import { AutoComplete, AutoCompleteCompleteEvent } from "primereact/autocomplete";
 import { Dropdown } from "primereact/dropdown";
 import { Tag } from "primereact/tag";
+import { DataTable } from "primereact/datatable";
+import { Column } from "primereact/column";
 
 import type { PolicySetting, RemediationTemplate, TemplateRequest } from "./types";
 import { formatDate, formatDateTime, getTemplatePolicySetting } from "./helpers";
@@ -44,6 +46,7 @@ export function TemplatePage({ templates, setTemplates, setTemplateRequests, pol
   const [selectedKey, setSelectedKey] = useState(templates[0]?.key ?? "");
   const [viewMode, setViewMode] = useState<"list" | "detail" | "edit" | "create">("list");
   const [search, setSearch] = useState("");
+  const [hardwareTypeFilter, setHardwareTypeFilter] = useState("All");
   const selectedTemplate = templates.find((template) => template.key === selectedKey) ?? templates[0];
   const [draftImplementationCommands, setDraftImplementationCommands] = useState<string[]>(selectedTemplate?.implementationCommands ?? []);
   const [draftFailureBehaviour, setDraftFailureBehaviour] = useState(selectedTemplate?.failureBehaviour ?? "");
@@ -57,7 +60,9 @@ export function TemplatePage({ templates, setTemplates, setTemplateRequests, pol
   const availablePolicySettings = policySettings.filter((setting) => !usedPolicySettingIds.has(setting.id));
   const filteredTemplates = templates.filter((template) => template.approvalStatus === "Approved").filter((template) => {
     const policySetting = getTemplatePolicySetting(template, policySettings);
-    return `${template.findingName} ${policySetting?.title ?? ""} ${policySetting?.settingPayload ?? template.agreedSetting} ${template.hardwareTypes.join(" ")} ${template.standard} ${template.key}`.toLowerCase().includes(search.toLowerCase());
+    const matchesSearch = `${template.findingName} ${policySetting?.title ?? ""} ${policySetting?.settingPayload ?? template.agreedSetting} ${template.hardwareTypes.join(" ")} ${template.standard} ${template.key}`.toLowerCase().includes(search.toLowerCase());
+    const matchesHardware = hardwareTypeFilter === "All" || template.hardwareTypes.includes(hardwareTypeFilter);
+    return matchesSearch && matchesHardware;
   });
 
   const loadDraft = (template: RemediationTemplate) => {
@@ -254,24 +259,18 @@ export function TemplatePage({ templates, setTemplates, setTemplateRequests, pol
             <i className="pi pi-search" />
             <InputText value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search findings, Policy Settings, hardware types..." />
           </span>
+          <span className="template-support-count"><strong>{filteredTemplates.length}</strong> supported fix{filteredTemplates.length === 1 ? "" : "es"}</span>
+          <Dropdown value={hardwareTypeFilter} options={["All", ...hardwareTypeOptions]} onChange={(event) => setHardwareTypeFilter(event.value)} placeholder="Device type" filter className="template-device-filter" />
         </div>
-        <div className="template-card-list">
-          {filteredTemplates.map((template) => (
-            <button key={template.key} className="template-list-row" onClick={() => selectTemplate(template)}>
-              <div>
-                <strong>{template.findingName}</strong>
-                <span>{(() => { const setting = getTemplatePolicySetting(template, policySettings); return setting ? <PolicyChip setting={setting} /> : "No policy setting linked"; })()}</span>
-              </div>
-              <div className="template-list-meta">
-                <span>{template.hardwareTypes.join(", ")}</span>
-                <span>{formatDateTime(template.updatedAt)}</span>
-                <span>{template.implementationCommands.length} implementation command{template.implementationCommands.length === 1 ? "" : "s"}</span>
-              </div>
-              <i className="pi pi-arrow-right" />
-            </button>
-          ))}
-          {filteredTemplates.length === 0 && <div className="empty-row">No templates match your search.</div>}
-        </div>
+        <DataTable value={filteredTemplates} dataKey="key" paginator rows={10} rowsPerPageOptions={[10, 20, 50]} emptyMessage="No templates match the selected filters." className="template-directory-table" stripedRows>
+          <Column header="Fix Template" sortable sortField="findingName" body={(template: RemediationTemplate) => <button className="link-button template-name-link" onClick={() => selectTemplate(template)}>{template.findingName}</button>} />
+          <Column header="Policy" body={(template: RemediationTemplate) => { const setting = getTemplatePolicySetting(template, policySettings); return setting ? <PolicyChip setting={setting} /> : <span className="muted-note">Not linked</span>; }} />
+          <Column header="Supported Device Types" sortable sortField="hardwareTypes" body={(template: RemediationTemplate) => <div className="template-hardware-list">{template.hardwareTypes.map((type) => <Tag key={type} value={type} severity="secondary" rounded />)}</div>} />
+          <Column header="Device Type Count" sortable body={(template: RemediationTemplate) => <strong>{template.hardwareTypes.length}</strong>} />
+          <Column header="Commands" sortable body={(template: RemediationTemplate) => template.implementationCommands.length} />
+          <Column header="Updated" sortable sortField="updatedAt" body={(template: RemediationTemplate) => formatDateTime(template.updatedAt)} />
+          <Column header="Actions" body={(template: RemediationTemplate) => <Button label="View" icon="pi pi-eye" size="small" outlined onClick={() => selectTemplate(template)} />} />
+        </DataTable>
       </Card>
     </section>
   );

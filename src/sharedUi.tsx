@@ -132,9 +132,8 @@ export function TicketActions({ ticket, onView, onStatusChange, onRollback, show
   const [rollbackCrTicket, setRollbackCrTicket] = React.useState("");
   const [rollbackError, setRollbackError] = React.useState("");
   const [rollbackSubmitting, setRollbackSubmitting] = React.useState(false);
-  const canDecide = ticket.status === "Pending Approval";
-  const canRelease = ticket.status === "Approved";
-  const canCancel = ["Pending Approval", "Approved", "Queued", "In Progress"].includes(ticket.status);
+  const canRelease = ["Pending Approval", "Approved"].includes(ticket.status);
+  const canCancel = ["Pending Approval", "Approved"].includes(ticket.status);
   const closeReleaseDialog = () => {
     setShowReleaseDialog(false);
     setCrTicket(ticket.crNumber || "");
@@ -170,11 +169,9 @@ export function TicketActions({ ticket, onView, onStatusChange, onRollback, show
     <>
       <div className="action-row">
         {showView && onView && <Button label="View" icon="pi pi-eye" size="small" onClick={() => onView(ticket)} />}
-        {canDecide && <Button label="Approve" icon="pi pi-check" size="small" severity="success" onClick={() => onStatusChange(ticket.id, "Approved")} />}
-        {canDecide && <Button label="Reject" icon="pi pi-times" size="small" severity="danger" outlined onClick={() => onStatusChange(ticket.id, "Rejected")} />}
         {canRelease && <Button label="Release" icon="pi pi-send" size="small" onClick={() => setShowReleaseDialog(true)} />}
         {onRollback && ticket.rollback?.available && <Button label="Rollback" icon="pi pi-history" size="small" severity="warning" outlined onClick={() => setShowRollbackDialog(true)} />}
-        {canCancel && <Button label={["Queued", "In Progress"].includes(ticket.status) ? "Abort" : "Cancel"} icon="pi pi-ban" size="small" severity="danger" outlined onClick={() => onStatusChange(ticket.id, "Cancelled")} />}
+        {canCancel && <Button label="Cancel" icon="pi pi-ban" size="small" severity="danger" outlined onClick={() => onStatusChange(ticket.id, "Cancelled")} />}
       </div>
       <Dialog
         visible={showReleaseDialog}

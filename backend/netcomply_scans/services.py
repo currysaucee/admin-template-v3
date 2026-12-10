@@ -1491,6 +1491,9 @@ def upsert_ticket(payload: dict[str, Any]) -> dict[str, Any]:
     devices = payload.get("devices") if isinstance(payload.get("devices"), list) else []
     if not devices:
         raise TicketValidationError("Select at least one device finding.")
+    # HCCFix requests do not have a separate ticket approval stage. Creation
+    # places the request in the releasable state; Release still requires a CR.
+    payload = {**payload, "status": "Approved"}
     payload = enrich_ticket_reversion_plans(payload)
     db_alias = scan_db_alias()
     with transaction.atomic(using=db_alias):

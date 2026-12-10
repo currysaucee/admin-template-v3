@@ -142,7 +142,7 @@ function NetComplyPrototype() {
       devices: selectedTicketDevices,
       plannedStart: formatDate(plannedStart),
       plannedEnd: "",
-      status: "Pending Approval",
+      status: "Approved",
       implementationPlan: "",
       backoutPlan: "",
       createdAt: formatDate(new Date()),
